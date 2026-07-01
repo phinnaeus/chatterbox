@@ -1,4 +1,4 @@
--module(h2_client).
+-module(chatterbox_h2_client).
 -include("http2.hrl").
 
 %% Today's the day! We need to turn this gen_server into a gen_statem
@@ -107,7 +107,7 @@ start_link(Transport, Host, Port, SSLOptions) ->
                http -> gen_tcp;
                https -> ssl
            end,
-    h2_connection:start_client_link(NewT, Host, Port, SSLOptions, chatterbox:settings(client)).
+    chatterbox_h2_connection:start_client_link(NewT, Host, Port, SSLOptions, chatterbox:settings(client)).
 
 -spec start(http | https,
                  string(),
@@ -121,14 +121,14 @@ start(Transport, Host, Port, SSLOptions) ->
                http -> gen_tcp;
                https -> ssl
            end,
-    h2_connection:start_client(NewT, Host, Port, SSLOptions, chatterbox:settings(client)).
+    chatterbox_h2_connection:start_client(NewT, Host, Port, SSLOptions, chatterbox:settings(client)).
 
 start_ssl_upgrade_link(Host, Port, InitialMessage, SSLOptions) ->
-    h2_connection:start_ssl_upgrade_link(Host, Port, InitialMessage, SSLOptions, chatterbox:settings(client)).
+    chatterbox_h2_connection:start_ssl_upgrade_link(Host, Port, InitialMessage, SSLOptions, chatterbox:settings(client)).
 
 -spec stop(pid()) -> ok.
 stop(Pid) ->
-    h2_connection:stop(Pid).
+    chatterbox_h2_connection:stop(Pid).
 
 -spec sync_request(CliPid, Headers, Body) -> Result when
       CliPid :: pid(), Headers :: hpack:headers(), Body :: binary(),
@@ -139,7 +139,7 @@ sync_request(CliPid, Headers, Body) ->
         {ok, StreamId} ->
             receive
                 {'END_STREAM', StreamId} ->
-                    h2_connection:get_response(CliPid, StreamId)
+                    chatterbox_h2_connection:get_response(CliPid, StreamId)
             after 5000 ->
                       {error, timeout}
             end;
@@ -151,21 +151,21 @@ sync_request(CliPid, Headers, Body) ->
       CliPid :: pid(), Headers :: hpack:headers(), Body :: binary(),
       Result :: {ok, stream_id()} | {error, error_code()}.
 send_request(CliPid, Headers, Body) ->
-    case h2_connection:new_stream(CliPid) of
+    case chatterbox_h2_connection:new_stream(CliPid) of
         {error, _Code} = Err ->
             Err;
         StreamId ->
-            h2_connection:send_headers(CliPid, StreamId, Headers),
-            h2_connection:send_body(CliPid, StreamId, Body),
+            chatterbox_h2_connection:send_headers(CliPid, StreamId, Headers),
+            chatterbox_h2_connection:send_body(CliPid, StreamId, Body),
             {ok, StreamId}
     end.
 
 send_ping(CliPid) ->
-    h2_connection:send_ping(CliPid).
+    chatterbox_h2_connection:send_ping(CliPid).
 
 -spec get_response(pid(), stream_id()) ->
                           {ok, {hpack:header(), iodata()}}
                            | not_ready
                            | {error, term()}.
 get_response(CliPid, StreamId) ->
-    h2_connection:get_response(CliPid, StreamId).
+    chatterbox_h2_connection:get_response(CliPid, StreamId).

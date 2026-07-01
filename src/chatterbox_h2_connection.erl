@@ -1,4 +1,4 @@
--module(h2_connection).
+-module(chatterbox_h2_connection).
 -include("http2.hrl").
 -behaviour(gen_statem).
 
@@ -73,7 +73,7 @@
 -record(continuation_state, {
           stream_id                 :: stream_id(),
           promised_id = undefined   :: undefined | stream_id(),
-          frames      = queue:new() :: queue:queue(h2_frame:frame()),
+          frames      = queue:new() :: queue:queue(chatterbox_h2_frame:frame()),
           type                      :: headers | push_promise | trailers,
           end_stream  = false       :: boolean(),
           end_headers = false       :: boolean()
@@ -92,10 +92,10 @@
           encode_context = hpack:new_context() :: hpack:context(),
           settings_sent = queue:new() :: queue:queue(),
           next_available_stream_id = 2 :: stream_id(),
-          streams :: h2_stream_set:stream_set(),
+          streams :: chatterbox_h2_stream_set:stream_set(),
           stream_callback_mod = application:get_env(chatterbox, stream_callback_mod, chatterbox_static_stream) :: module(),
           stream_callback_opts = application:get_env(chatterbox, stream_callback_opts, []) :: list(),
-          buffer = empty :: empty | {binary, binary()} | {frame, h2_frame:header(), binary()},
+          buffer = empty :: empty | {binary, binary()} | {frame, chatterbox_h2_frame:header(), binary()},
           continuation = undefined :: undefined | #continuation_state{},
           flow_control = auto :: auto | manual,
           pings = #{} :: #{binary() => {pid(), non_neg_integer()}}
@@ -184,7 +184,7 @@ become({Transport, Socket}, Http2Settings, ConnectionSettings) ->
                               stream_callback_opts =
                                   maps:get(stream_callback_opts, ConnectionSettings,
                                            application:get_env(chatterbox, stream_callback_opts, [])),
-                              streams = h2_stream_set:new(server),
+                              streams = chatterbox_h2_stream_set:new(server),
                               socket = {Transport, Socket}
                              }) of
         {_, handshake, NewState} ->
@@ -211,7 +211,7 @@ init({client, {Transport, Socket}, Http2Settings}) ->
     InitialState =
         #connection{
            type = client,
-           streams = h2_stream_set:new(client),
+           streams = chatterbox_h2_stream_set:new(client),
            socket = {Transport, Socket},
            next_available_stream_id=1,
            flow_control=application:get_env(chatterbox, client_flow_control, auto)
@@ -336,7 +336,7 @@ send_promise(Pid, StreamId, NewStreamId, Headers) ->
 get_response(Pid, StreamId) ->
     gen_statem:call(Pid, {get_response, StreamId}).
 
--spec get_streams(pid()) -> h2_stream_set:stream_set().
+-spec get_streams(pid()) -> chatterbox_h2_stream_set:stream_set().
 get_streams(Pid) ->
     gen_statem:call(Pid, streams).
 
@@ -344,7 +344,7 @@ get_streams(Pid) ->
 send_window_update(Pid, Size) ->
     gen_statem:cast(Pid, {send_window_update, Size}).
 
--spec update_settings(pid(), h2_frame_settings:payload()) -> ok.
+-spec update_settings(pid(), chatterbox_h2_frame_settings:payload()) -> ok.
 update_settings(Pid, Payload) ->
     gen_statem:cast(Pid, {update_settings, Payload}).
 
@@ -380,7 +380,7 @@ listen(info, {inet_async, ListenSocket, Ref, {ok, ClientSocket}},
     start_http2_server(
       Http2Settings,
       #connection{
-         streams = h2_stream_set:new(server),
+         streams = chatterbox_h2_stream_set:new(server),
          socket={Transport, Socket}
         });
 listen(timeout, _, State) ->
@@ -388,7 +388,7 @@ listen(timeout, _, State) ->
 listen(Type, Msg, State) ->
     handle_event(Type, Msg, State).
 
--spec handshake(gen_statem:event_type(), {frame, h2_frame:frame()} | term(), connection()) ->
+-spec handshake(gen_statem:event_type(), {frame, chatterbox_h2_frame:frame()} | term(), connection()) ->
                     {next_state,
                      handshake|connected|closing,
                      connection()}.
@@ -443,9 +443,9 @@ closing(Type, Msg, State) ->
 
 %% route_frame's job needs to be "now that we've read a frame off the
 %% wire, do connection based things to it and/or forward it to the
-%% http2 stream processor (h2_stream:recv_frame)
+%% http2 stream processor (chatterbox_h2_stream:recv_frame)
 -spec route_frame(
-        h2_frame:frame() | {error, term()},
+        chatterbox_h2_frame:frame() | {error, term()},
         connection()) ->
     {next_state,
      connected | continuation | closing ,
@@ -478,7 +478,7 @@ route_frame({H, Payload},
          ?NOT_FLAG((H#frame_header.flags), ?FLAG_ACK) ->
     %% Need a way of processing settings so I know which ones came in
     %% on this one payload.
-    case h2_frame_settings:validate(Payload) of
+    case chatterbox_h2_frame_settings:validate(Payload) of
         ok ->
             {settings, PList} = Payload,
 
@@ -489,7 +489,7 @@ route_frame({H, Payload},
                     NewIWS ->
                         NewIWS - OldIWS
                 end,
-            NewPeerSettings = h2_frame_settings:overlay(PS, Payload),
+            NewPeerSettings = chatterbox_h2_frame_settings:overlay(PS, Payload),
             %% We've just got connection settings from a peer. He have a
             %% couple of jobs to do here w.r.t. flow control
 
@@ -499,19 +499,19 @@ route_frame({H, Payload},
             %% everywhere. It's up to them if they need to do
             %% anything.
             UpdatedStreams1 =
-                h2_stream_set:update_all_send_windows(Delta, Streams),
+                chatterbox_h2_stream_set:update_all_send_windows(Delta, Streams),
 
             UpdatedStreams2 =
                 case proplists:get_value(?SETTINGS_MAX_CONCURRENT_STREAMS, PList) of
                     undefined ->
                         UpdatedStreams1;
                     NewMax ->
-                        h2_stream_set:update_my_max_active(NewMax, UpdatedStreams1)
+                        chatterbox_h2_stream_set:update_my_max_active(NewMax, UpdatedStreams1)
                 end,
 
             NewEncodeContext = hpack:new_max_table_size(HTS, EncodeContext),
 
-            socksend(Conn, h2_frame_settings:ack()),
+            socksend(Conn, chatterbox_h2_frame_settings:ack()),
             {next_state, connected, Conn#connection{
                                       peer_settings=NewPeerSettings,
                                       %% Why aren't we updating send_window_size here? Section 6.9.2 of
@@ -545,7 +545,7 @@ route_frame({H, _Payload},
                         ok;
                     NewIWS ->
                         Delta = OldIWS - NewIWS,
-                        h2_stream_set:update_all_recv_windows(Delta, Streams)
+                        chatterbox_h2_stream_set:update_all_recv_windows(Delta, Streams)
                 end,
 
             UpdatedStreams2 =
@@ -553,7 +553,7 @@ route_frame({H, _Payload},
                     undefined ->
                         UpdatedStreams1;
                     NewMax ->
-                        h2_stream_set:update_their_max_active(NewMax, UpdatedStreams1)
+                        chatterbox_h2_stream_set:update_their_max_active(NewMax, UpdatedStreams1)
                 end,
             {next_state,
              connected,
@@ -585,12 +585,12 @@ route_frame(F={H=#frame_header{
                streams=Streams
               }=Conn)
     when H#frame_header.type == ?DATA ->
-    Stream = h2_stream_set:get(StreamId, Streams),
+    Stream = chatterbox_h2_stream_set:get(StreamId, Streams),
 
-    case h2_stream_set:type(Stream) of
+    case chatterbox_h2_stream_set:type(Stream) of
         active ->
             case {
-              h2_stream_set:recv_window_size(Stream) < L,
+              chatterbox_h2_stream_set:recv_window_size(Stream) < L,
               Conn#connection.flow_control,
               L > 0
              } of
@@ -604,7 +604,7 @@ route_frame(F={H=#frame_header{
                 %% hit the next clause
                 {false, auto, true} ->
                     %% Make window size great again
-                    h2_frame_window_update:send(Conn#connection.socket,
+                    chatterbox_h2_frame_window_update:send(Conn#connection.socket,
                                                 L, StreamId),
                     send_window_update(self(), L),
                     recv_data(Stream, F),
@@ -620,8 +620,8 @@ route_frame(F={H=#frame_header{
                      connected,
                      Conn#connection{
                        recv_window_size=CRWS-L,
-                       streams=h2_stream_set:upsert(
-                                 h2_stream_set:decrement_recv_window(L, Stream),
+                       streams=chatterbox_h2_stream_set:upsert(
+                                 chatterbox_h2_stream_set:decrement_recv_window(L, Stream),
                                  Streams)
                       }}
             end;
@@ -647,12 +647,12 @@ route_frame({#frame_header{type=?HEADERS}=FH, _Payload}=Frame,
     %% If we're a client, these are either headers in response to a
     %% client request, or headers in response to a push promise
 
-    Stream = h2_stream_set:get(StreamId, Streams),
+    Stream = chatterbox_h2_stream_set:get(StreamId, Streams),
     {ContinuationType, NewConn} =
-        case {h2_stream_set:type(Stream), Conn#connection.type} of
+        case {chatterbox_h2_stream_set:type(Stream), Conn#connection.type} of
             {idle, server} ->
                 case
-                    h2_stream_set:new_stream(
+                    chatterbox_h2_stream_set:new_stream(
                       StreamId,
                       self(),
                       Conn#connection.stream_callback_mod,
@@ -725,10 +725,10 @@ route_frame(
    _Payload},
   #connection{} = Conn) ->
     %% TODO: anything with this?
-    %% EC = h2_frame_rst_stream:error_code(Payload),
+    %% EC = chatterbox_h2_frame_rst_stream:error_code(Payload),
     Streams = Conn#connection.streams,
-    Stream = h2_stream_set:get(StreamId, Streams),
-    case h2_stream_set:type(Stream) of
+    Stream = chatterbox_h2_stream_set:get(StreamId, Streams),
+    case chatterbox_h2_stream_set:type(Stream) of
         idle ->
             go_away(?PROTOCOL_ERROR, Conn);
         _Stream ->
@@ -747,21 +747,21 @@ route_frame({H=#frame_header{
             #connection{}=Conn)
     when H#frame_header.type == ?PUSH_PROMISE,
          Conn#connection.type == client ->
-    PSID = h2_frame_push_promise:promised_stream_id(Payload),
+    PSID = chatterbox_h2_frame_push_promise:promised_stream_id(Payload),
 
     Streams = Conn#connection.streams,
 
-    Old = h2_stream_set:get(StreamId, Streams),
-    NotifyPid = h2_stream_set:notify_pid(Old),
+    Old = chatterbox_h2_stream_set:get(StreamId, Streams),
+    NotifyPid = chatterbox_h2_stream_set:notify_pid(Old),
 
     %% TODO: Case statement here about execeding the number of
     %% pushed. Honestly I think it's a bigger problem with the
-    %% h2_stream_set, but we can punt it for now. The idea is that
+    %% chatterbox_h2_stream_set, but we can punt it for now. The idea is that
     %% reserved(local) and reserved(remote) aren't technically
     %% 'active', but they're being counted that way right now. Again,
     %% that only matters if Server Push is enabled.
     NewStreams =
-        h2_stream_set:new_stream(
+        chatterbox_h2_stream_set:new_stream(
           PSID,
           NotifyPid,
           Conn#connection.stream_callback_mod,
@@ -790,7 +790,7 @@ route_frame({H, _Payload},
          H#frame_header.stream_id =/= 0 ->
     go_away(?PROTOCOL_ERROR, Conn);
 %% If length != 8, FRAME_SIZE_ERROR
-%% TODO: I think this case is already covered in h2_frame now
+%% TODO: I think this case is already covered in chatterbox_h2_frame now
 route_frame({H, _Payload},
            #connection{}=Conn)
     when H#frame_header.type == ?PING,
@@ -801,14 +801,14 @@ route_frame({H, Ping},
             #connection{}=Conn)
     when H#frame_header.type == ?PING,
          ?NOT_FLAG((H#frame_header.flags), ?FLAG_ACK) ->
-    Ack = h2_frame_ping:ack(Ping),
-    socksend(Conn, h2_frame:to_binary(Ack)),
+    Ack = chatterbox_h2_frame_ping:ack(Ping),
+    socksend(Conn, chatterbox_h2_frame:to_binary(Ack)),
     {next_state, connected, Conn};
 route_frame({H, Payload},
             #connection{pings = Pings}=Conn)
     when H#frame_header.type == ?PING,
          ?IS_FLAG((H#frame_header.flags), ?FLAG_ACK) ->
-    case maps:get(h2_frame_ping:to_binary(Payload), Pings, undefined) of
+    case maps:get(chatterbox_h2_frame_ping:to_binary(Payload), Pings, undefined) of
         undefined ->
             ok;
         {NotifyPid, _} ->
@@ -831,7 +831,7 @@ route_frame(
   #connection{
      send_window_size=SWS
     }=Conn) ->
-    WSI = h2_frame_window_update:size_increment(Payload),
+    WSI = chatterbox_h2_frame_window_update:size_increment(Payload),
     NewSendWindow = SWS+WSI,
     case NewSendWindow > 2147483647 of
         true ->
@@ -839,10 +839,10 @@ route_frame(
         false ->
             %% TODO: Priority Sort! Right now, it's just sorting on
             %% lowest stream_id first
-            Streams = h2_stream_set:sort(Conn#connection.streams),
+            Streams = chatterbox_h2_stream_set:sort(Conn#connection.streams),
 
             {RemainingSendWindow, UpdatedStreams} =
-                h2_stream_set:send_what_we_can(
+                chatterbox_h2_stream_set:send_what_we_can(
                   all,
                   NewSendWindow,
                   (Conn#connection.peer_settings)#settings.max_frame_size,
@@ -861,28 +861,28 @@ route_frame(
  ) ->
     StreamId = FH#frame_header.stream_id,
     Streams = Conn#connection.streams,
-    WSI = h2_frame_window_update:size_increment(Payload),
-    Stream = h2_stream_set:get(StreamId, Streams),
-    case h2_stream_set:type(Stream) of
+    WSI = chatterbox_h2_frame_window_update:size_increment(Payload),
+    Stream = chatterbox_h2_stream_set:get(StreamId, Streams),
+    case chatterbox_h2_stream_set:type(Stream) of
         idle ->
             go_away(?PROTOCOL_ERROR, Conn);
         closed ->
             rst_stream(Stream, ?STREAM_CLOSED, Conn);
         active ->
             SWS = Conn#connection.send_window_size,
-            NewSSWS = h2_stream_set:send_window_size(Stream)+WSI,
+            NewSSWS = chatterbox_h2_stream_set:send_window_size(Stream)+WSI,
 
             case NewSSWS > 2147483647 of
                 true ->
                     rst_stream(Stream, ?FLOW_CONTROL_ERROR, Conn);
                 false ->
                     {RemainingSendWindow, NewStreams}
-                        = h2_stream_set:send_what_we_can(
+                        = chatterbox_h2_stream_set:send_what_we_can(
                             StreamId,
                             SWS,
                             (Conn#connection.peer_settings)#settings.max_frame_size,
-                            h2_stream_set:upsert(
-                              h2_stream_set:increment_send_window_size(WSI, Stream),
+                            chatterbox_h2_stream_set:upsert(
+                              chatterbox_h2_stream_set:increment_send_window_size(WSI, Stream),
                               Streams)
                            ),
                     {next_state, connected,
@@ -898,7 +898,7 @@ route_frame({#frame_header{type=T}, _}, Conn)
 route_frame(Frame, #connection{}=Conn) ->
     error_logger:error_msg("Frame condition not covered by pattern match."
                            "Please open a github issue with this output: ~s",
-                           [h2_frame:format(Frame)]),
+                           [chatterbox_h2_frame:format(Frame)]),
     go_away(?PROTOCOL_ERROR, Conn).
 
 handle_event(_, {stream_finished,
@@ -906,17 +906,17 @@ handle_event(_, {stream_finished,
               Headers,
               Body},
              Conn) ->
-    Stream = h2_stream_set:get(StreamId, Conn#connection.streams),
-    case h2_stream_set:type(Stream) of
+    Stream = chatterbox_h2_stream_set:get(StreamId, Conn#connection.streams),
+    case chatterbox_h2_stream_set:type(Stream) of
         active ->
-            NotifyPid = h2_stream_set:notify_pid(Stream),
+            NotifyPid = chatterbox_h2_stream_set:notify_pid(Stream),
             Response =
                 case Conn#connection.type of
                     server -> garbage;
                     client -> {Headers, Body}
                 end,
             {_NewStream, NewStreams} =
-                h2_stream_set:close(
+                chatterbox_h2_stream_set:close(
                   Stream,
                   Response,
                   Conn#connection.streams),
@@ -943,7 +943,7 @@ handle_event(_, {send_window_update, Size},
                 recv_window_size=CRWS,
                 socket=Socket
                 }=Conn) ->
-    ok = h2_frame_window_update:send(Socket, Size, 0),
+    ok = chatterbox_h2_frame_window_update:send(Socket, Size, 0),
     {keep_state,
      Conn#connection{
        recv_window_size=CRWS+Size
@@ -961,17 +961,17 @@ handle_event(_, {send_headers, StreamId, Headers, Opts},
             ) ->
    StreamComplete = proplists:get_value(send_end_stream, Opts, false),
 
-    Stream = h2_stream_set:get(StreamId, Streams),
-    case h2_stream_set:type(Stream) of
+    Stream = chatterbox_h2_stream_set:get(StreamId, Streams),
+    case chatterbox_h2_stream_set:type(Stream) of
         active ->
             {FramesToSend, NewContext} =
-                h2_frame_headers:to_frames(h2_stream_set:stream_id(Stream),
+                chatterbox_h2_frame_headers:to_frames(chatterbox_h2_stream_set:stream_id(Stream),
                                            Headers,
                                            EncodeContext,
                                             (Conn#connection.peer_settings)#settings.max_frame_size,
                                            StreamComplete
                                           ),
-            [sock:send(Socket, h2_frame:to_binary(Frame)) || Frame <- FramesToSend],
+            [sock:send(Socket, chatterbox_h2_frame:to_binary(Frame)) || Frame <- FramesToSend],
             send_h(Stream, Headers),
             {keep_state,
              Conn#connection{
@@ -994,24 +994,24 @@ handle_event(_, {send_trailers, StreamId, Headers, Opts},
             ) ->
     BodyComplete = proplists:get_value(send_end_stream, Opts, true),
 
-    Stream = h2_stream_set:get(StreamId, Streams),
-    case h2_stream_set:type(Stream) of
+    Stream = chatterbox_h2_stream_set:get(StreamId, Streams),
+    case chatterbox_h2_stream_set:type(Stream) of
         active ->
             {FramesToSend, NewContext} =
-                h2_frame_headers:to_frames(h2_stream_set:stream_id(Stream),
+                chatterbox_h2_frame_headers:to_frames(chatterbox_h2_stream_set:stream_id(Stream),
                                            Headers,
                                            EncodeContext,
                                            (Conn#connection.peer_settings)#settings.max_frame_size,
                                            true
                                           ),
-            NewS = h2_stream_set:update_trailers(FramesToSend, Stream),
+            NewS = chatterbox_h2_stream_set:update_trailers(FramesToSend, Stream),
             {NewSWS, NewStreams} =
-                h2_stream_set:send_what_we_can(
+                chatterbox_h2_stream_set:send_what_we_can(
                   StreamId,
                   Conn#connection.send_window_size,
                   (Conn#connection.peer_settings)#settings.max_frame_size,
-                  h2_stream_set:upsert(
-                    h2_stream_set:update_data_queue(h2_stream_set:queued_data(Stream), BodyComplete, NewS),
+                  chatterbox_h2_stream_set:upsert(
+                    chatterbox_h2_stream_set:update_data_queue(chatterbox_h2_stream_set:queued_data(Stream), BodyComplete, NewS),
                     Conn#connection.streams)),
 
             send_t(Stream, Headers),
@@ -1033,21 +1033,21 @@ handle_event(_, {send_body, StreamId, Body, Opts},
              #connection{}=Conn) ->
     BodyComplete = proplists:get_value(send_end_stream, Opts, true),
 
-    Stream = h2_stream_set:get(StreamId, Conn#connection.streams),
-    case h2_stream_set:type(Stream) of
+    Stream = chatterbox_h2_stream_set:get(StreamId, Conn#connection.streams),
+    case chatterbox_h2_stream_set:type(Stream) of
         active ->
-            OldBody = h2_stream_set:queued_data(Stream),
+            OldBody = chatterbox_h2_stream_set:queued_data(Stream),
             NewBody = case is_binary(OldBody) of
                           true -> <<OldBody/binary, Body/binary>>;
                           false -> Body
                       end,
             {NewSWS, NewStreams} =
-                h2_stream_set:send_what_we_can(
+                chatterbox_h2_stream_set:send_what_we_can(
                   StreamId,
                   Conn#connection.send_window_size,
                   (Conn#connection.peer_settings)#settings.max_frame_size,
-                  h2_stream_set:upsert(
-                    h2_stream_set:update_data_queue(NewBody, BodyComplete, Stream),
+                  chatterbox_h2_stream_set:upsert(
+                    chatterbox_h2_stream_set:update_data_queue(NewBody, BodyComplete, Stream),
                     Conn#connection.streams)),
 
             {keep_state,
@@ -1085,12 +1085,12 @@ handle_event(_, {send_promise, StreamId, NewStreamId, Headers},
                 encode_context=OldContext
                }=Conn
             ) ->
-    NewStream = h2_stream_set:get(NewStreamId, Streams),
-    case h2_stream_set:type(NewStream) of
+    NewStream = chatterbox_h2_stream_set:get(NewStreamId, Streams),
+    case chatterbox_h2_stream_set:type(NewStream) of
         active ->
             %% TODO: This could be a series of frames, not just one
             {PromiseFrame, NewContext} =
-                h2_frame_push_promise:to_frame(
+                chatterbox_h2_frame_push_promise:to_frame(
                StreamId,
                NewStreamId,
                Headers,
@@ -1098,11 +1098,11 @@ handle_event(_, {send_promise, StreamId, NewStreamId, Headers},
               ),
 
             %% Send the PP Frame
-            Binary = h2_frame:to_binary(PromiseFrame),
+            Binary = chatterbox_h2_frame:to_binary(PromiseFrame),
             socksend(Conn, Binary),
 
             %% Get the promised stream rolling
-            h2_stream:send_pp(h2_stream_set:stream_pid(NewStream), Headers),
+            chatterbox_h2_stream:send_pp(chatterbox_h2_stream_set:stream_pid(NewStream), Headers),
 
             {keep_state,
              Conn#connection{
@@ -1130,7 +1130,7 @@ handle_event(_, {send_bin, Binary},
     {keep_state, Conn};
 handle_event(_, {send_frame, Frame},
              #connection{} =Conn) ->
-    Binary = h2_frame:to_binary(Frame),
+    Binary = chatterbox_h2_frame:to_binary(Frame),
     socksend(Conn, Binary),
     {keep_state, Conn};
 handle_event(stop, _StateName,
@@ -1143,16 +1143,16 @@ handle_event({call, From}, streams,
     {keep_state, Conn, [{reply, From, Streams}]};
 handle_event({call, From}, {get_response, StreamId},
                   #connection{}=Conn) ->
-    Stream = h2_stream_set:get(StreamId, Conn#connection.streams),
+    Stream = chatterbox_h2_stream_set:get(StreamId, Conn#connection.streams),
     {Reply, NewStreams} =
-        case h2_stream_set:type(Stream) of
+        case chatterbox_h2_stream_set:type(Stream) of
             closed ->
                 {_, NewStreams0} =
-                    h2_stream_set:close(
+                    chatterbox_h2_stream_set:close(
                       Stream,
                       garbage,
                       Conn#connection.streams),
-                {{ok, h2_stream_set:response(Stream)}, NewStreams0};
+                {{ok, chatterbox_h2_stream_set:response(Stream)}, NewStreams0};
             active ->
                 {not_ready, Conn#connection.streams}
         end,
@@ -1164,7 +1164,7 @@ handle_event({call, From}, {new_stream, NotifyPid},
                     }=Conn) ->
     {Reply, NewStreams} =
         case
-            h2_stream_set:new_stream(
+            chatterbox_h2_stream_set:new_stream(
               NextId,
               NotifyPid,
               Conn#connection.stream_callback_mod,
@@ -1231,9 +1231,9 @@ handle_event({call, From}, {send_request, NotifyPid, Headers, Body},
 handle_event({call, From}, {send_ping, NotifyPid},
              #connection{pings = Pings} = Conn) ->
     PingValue = crypto:strong_rand_bytes(8),
-    Frame = h2_frame_ping:new(PingValue),
+    Frame = chatterbox_h2_frame_ping:new(PingValue),
     Headers = #frame_header{stream_id = 0, flags = 16#0},
-    Binary = h2_frame:to_binary({Headers, Frame}),
+    Binary = chatterbox_h2_frame:to_binary({Headers, Frame}),
 
     case socksend(Conn, Binary) of
         ok ->
@@ -1308,8 +1308,8 @@ go_away(ErrorCode,
         #connection{
            next_available_stream_id=NAS
           }=Conn) ->
-    GoAway = h2_frame_goaway:new(NAS, ErrorCode),
-    GoAwayBin = h2_frame:to_binary({#frame_header{
+    GoAway = chatterbox_h2_frame_goaway:new(NAS, ErrorCode),
+    GoAwayBin = chatterbox_h2_frame:to_binary({#frame_header{
                                        stream_id=0
                                       }, GoAway}),
     socksend(Conn, GoAwayBin),
@@ -1322,25 +1322,25 @@ go_away(ErrorCode,
 %% it doesn't, it seems like a waste to spawn one just to kill it
 %% after sending that frame, so we send it from here.
 -spec rst_stream(
-        h2_stream_set:stream(),
+        chatterbox_h2_stream_set:stream(),
         error_code(),
         connection()
        ) ->
                         {next_state, connected, connection()}.
 rst_stream(Stream, ErrorCode, Conn) ->
-    case h2_stream_set:type(Stream) of
+    case chatterbox_h2_stream_set:type(Stream) of
         active ->
             %% Can this ever be undefined?
-            Pid = h2_stream_set:stream_pid(Stream),
-            %% h2_stream's rst_stream will take care of letting us know
+            Pid = chatterbox_h2_stream_set:stream_pid(Stream),
+            %% chatterbox_h2_stream's rst_stream will take care of letting us know
             %% this stream is closed and will send us a message to close the
             %% stream somewhere else
-            h2_stream:rst_stream(Pid, ErrorCode),
+            chatterbox_h2_stream:rst_stream(Pid, ErrorCode),
             {next_state, connected, Conn};
         _ ->
-            StreamId = h2_stream_set:stream_id(Stream),
-            RstStream = h2_frame_rst_stream:new(ErrorCode),
-            RstStreamBin = h2_frame:to_binary(
+            StreamId = chatterbox_h2_stream_set:stream_id(Stream),
+            RstStream = chatterbox_h2_frame_rst_stream:new(ErrorCode),
+            RstStreamBin = chatterbox_h2_frame:to_binary(
                           {#frame_header{
                               stream_id=StreamId
                              },
@@ -1356,7 +1356,7 @@ send_settings(SettingsToSend,
                  settings_sent=SS
                 }=Conn) ->
     Ref = make_ref(),
-    Bin = h2_frame_settings:send(CurrentSettings, SettingsToSend),
+    Bin = chatterbox_h2_frame_settings:send(CurrentSettings, SettingsToSend),
     socksend(Conn, Bin),
     send_ack_timeout({Ref,SettingsToSend}),
     Conn#connection{
@@ -1472,7 +1472,7 @@ handle_socket_data(Data,
     end,
     %% What is buffer?
     %% empty - nothing, yay
-    %% {frame, h2_frame:header(), binary()} - Frame Header processed, Payload not big enough
+    %% {frame, chatterbox_h2_frame:header(), binary()} - Frame Header processed, Payload not big enough
     %% {binary, binary()} - If we're here, it must mean that Bin was too small to even be a header
     ToParse = case Buffer of
         empty ->
@@ -1486,7 +1486,7 @@ handle_socket_data(Data,
     %% further state references don't have one
     NewConn = Conn#connection{buffer=empty},
 
-    case h2_frame:recv(ToParse) of
+    case chatterbox_h2_frame:recv(ToParse) of
         %% We got a full frame, ship it off to the FSM
         {ok, Frame, Rem} ->
             gen_statem:cast(self(), {frame, Frame}),
@@ -1506,7 +1506,7 @@ handle_socket_data(Data,
             %% Remaining Bytes don't matter, we're closing up shop.
             go_away(Code, NewConn);
         {error, StreamId, Code, Rem} ->
-            Stream = h2_stream_set:get(StreamId, Conn#connection.streams),
+            Stream = chatterbox_h2_stream_set:get(StreamId, Conn#connection.streams),
             rst_stream(Stream, Code, NewConn),
             handle_socket_data(Rem, NewConn)
     end.
@@ -1538,11 +1538,11 @@ socksend(#connection{
 %% to decode, let's do this!
 maybe_hpack(Continuation, Conn)
   when Continuation#continuation_state.end_headers ->
-    Stream = h2_stream_set:get(
+    Stream = chatterbox_h2_stream_set:get(
                Continuation#continuation_state.stream_id,
                Conn#connection.streams
               ),
-    HeadersBin = h2_frame_headers:from_frames(
+    HeadersBin = chatterbox_h2_frame_headers:from_frames(
                 queue:to_list(Continuation#continuation_state.frames)
                ),
     case hpack:decode(HeadersBin, Conn#connection.decode_context) of
@@ -1553,7 +1553,7 @@ maybe_hpack(Continuation, Conn)
                   Continuation#continuation_state.end_stream} of
                 {push_promise, _} ->
                     Promised =
-                        h2_stream_set:get(
+                        chatterbox_h2_stream_set:get(
                           Continuation#continuation_state.promised_id,
                           Conn#connection.streams
                          ),
@@ -1584,18 +1584,18 @@ maybe_hpack(Continuation, Conn) ->
 
 %% Stream API: These will be moved
 -spec recv_h(
-        Stream :: h2_stream_set:stream(),
+        Stream :: chatterbox_h2_stream_set:stream(),
         Conn :: connection(),
         Headers :: hpack:headers()) ->
                     ok.
 recv_h(Stream,
        Conn,
        Headers) ->
-    case h2_stream_set:type(Stream) of
+    case chatterbox_h2_stream_set:type(Stream) of
         active ->
             %% If the stream is active, let the process deal with it.
-            Pid = h2_stream_set:pid(Stream),
-            h2_stream:send_event(Pid, {recv_h, Headers});
+            Pid = chatterbox_h2_stream_set:pid(Stream),
+            chatterbox_h2_stream:send_event(Pid, {recv_h, Headers});
         closed ->
             %% If the stream is closed, there's no running FSM
             rst_stream(Stream, ?STREAM_CLOSED, Conn);
@@ -1607,75 +1607,75 @@ recv_h(Stream,
     end.
 
 -spec send_h(
-        h2_stream_set:stream(),
+        chatterbox_h2_stream_set:stream(),
         hpack:headers()) ->
                     ok.
 send_h(Stream, Headers) ->
-    case h2_stream_set:pid(Stream) of
+    case chatterbox_h2_stream_set:pid(Stream) of
         undefined ->
             %% TODO: Should this be some kind of error?
             ok;
         Pid ->
-            h2_stream:send_event(Pid, {send_h, Headers})
+            chatterbox_h2_stream:send_event(Pid, {send_h, Headers})
     end.
 
 -spec send_t(
-        h2_stream_set:stream(),
+        chatterbox_h2_stream_set:stream(),
         hpack:headers()) ->
                     ok.
 send_t(Stream, Trailers) ->
-    case h2_stream_set:pid(Stream) of
+    case chatterbox_h2_stream_set:pid(Stream) of
         undefined ->
             %% TODO:  Should this be some kind of error?
             ok;
         Pid ->
-            h2_stream:send_event(Pid, {send_t, Trailers})
+            chatterbox_h2_stream:send_event(Pid, {send_t, Trailers})
     end.
 
--spec recv_es(Stream :: h2_stream_set:stream(),
+-spec recv_es(Stream :: chatterbox_h2_stream_set:stream(),
               Conn :: connection()) ->
                      ok | {rst_stream, error_code()}.
 
 recv_es(Stream, Conn) ->
-    case h2_stream_set:type(Stream) of
+    case chatterbox_h2_stream_set:type(Stream) of
         active ->
-            Pid = h2_stream_set:pid(Stream),
-            h2_stream:send_event(Pid, recv_es);
+            Pid = chatterbox_h2_stream_set:pid(Stream),
+            chatterbox_h2_stream:send_event(Pid, recv_es);
         closed ->
             rst_stream(Stream, ?STREAM_CLOSED, Conn);
         idle ->
             rst_stream(Stream, ?STREAM_CLOSED, Conn)
     end.
 
--spec recv_pp(h2_stream_set:stream(),
+-spec recv_pp(chatterbox_h2_stream_set:stream(),
               hpack:headers()) ->
                      ok.
 recv_pp(Stream, Headers) ->
-    case h2_stream_set:pid(Stream) of
+    case chatterbox_h2_stream_set:pid(Stream) of
         undefined ->
             %% Should this be an error?
             ok;
         Pid ->
-            h2_stream:send_event(Pid, {recv_pp, Headers})
+            chatterbox_h2_stream:send_event(Pid, {recv_pp, Headers})
     end.
 
--spec recv_data(h2_stream_set:stream(),
-                h2_frame:frame()) ->
+-spec recv_data(chatterbox_h2_stream_set:stream(),
+                chatterbox_h2_frame:frame()) ->
                         ok.
 recv_data(Stream, Frame) ->
-    case h2_stream_set:pid(Stream) of
+    case chatterbox_h2_stream_set:pid(Stream) of
         undefined ->
             %% Again, error? These aren't errors now because the code
             %% isn't set up to handle errors when these are called
             %% anyway.
             ok;
         Pid ->
-            h2_stream:send_event(Pid, {recv_data, Frame})
+            chatterbox_h2_stream:send_event(Pid, {recv_data, Frame})
     end.
 
 send_request(NextId, NotifyPid, Conn, Streams, Headers, Body) ->
     case
-        h2_stream_set:new_stream(
+        chatterbox_h2_stream_set:new_stream(
             NextId,
             NotifyPid,
             Conn#connection.stream_callback_mod,

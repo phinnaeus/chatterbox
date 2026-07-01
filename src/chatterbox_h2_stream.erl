@@ -1,4 +1,4 @@
--module(h2_stream).
+-module(chatterbox_h2_stream).
 -include("http2.hrl").
 
 %% Public API
@@ -48,7 +48,7 @@
           connection = undefined :: undefined | pid(),
           socket = undefined :: sock:socket(),
           state = idle :: stream_state_name(),
-          incoming_frames = queue:new() :: queue:queue(h2_frame:frame()),
+          incoming_frames = queue:new() :: queue:queue(chatterbox_h2_frame:frame()),
           request_headers = [] :: hpack:headers(),
           request_body :: iodata() | undefined,
           request_body_size = 0 :: non_neg_integer(),
@@ -121,7 +121,7 @@ send_event(Pid, Event) ->
 send_pp(Pid, Headers) ->
     gen_statem:cast(Pid, {send_pp, Headers}).
 
--spec send_data(pid(), h2_frame_data:frame()) ->
+-spec send_data(pid(), chatterbox_h2_frame_data:frame()) ->
                         ok | flow_control.
 send_data(Pid, Frame) ->
     gen_statem:cast(Pid, {send_data, Frame}).
@@ -319,7 +319,7 @@ open(cast, {recv_data,
         callback_state=CallbackState
        }=Stream)
   when ?NOT_FLAG(Flags, ?FLAG_END_STREAM) ->
-    Bin = h2_frame_data:data(Payload),
+    Bin = chatterbox_h2_frame_data:data(Payload),
     {ok, NewCBState} = CB:on_receive_request_data(Bin, CallbackState),
     {next_state,
      open,
@@ -342,7 +342,7 @@ open(cast, {recv_data,
         callback_state=CallbackState
        }=Stream)
   when ?IS_FLAG(Flags, ?FLAG_END_STREAM) ->
-    Bin = h2_frame_data:data(Payload),
+    Bin = chatterbox_h2_frame_data:data(Payload),
     {ok, CallbackState1} = CB:on_receive_request_data(Bin, CallbackState),
     NewStream = Stream#stream_state{
                   incoming_frames=queue:in(F, IFQ),
@@ -385,7 +385,7 @@ open(cast, {send_data,
      #stream_state{
         socket=Socket
        }=Stream) ->
-    sock:send(Socket, h2_frame:to_binary(F)),
+    sock:send(Socket, chatterbox_h2_frame:to_binary(F)),
 
     NextState =
         case ?IS_FLAG(Flags, ?FLAG_END_STREAM) of
@@ -403,7 +403,7 @@ open(cast, {send_data,
      #stream_state{
         socket=Socket
        }=Stream) ->
-    sock:send(Socket, h2_frame:to_binary(F)),
+    sock:send(Socket, chatterbox_h2_frame:to_binary(F)),
 
     NextState =
         case ?IS_FLAG(Flags, ?FLAG_END_STREAM) of
@@ -460,7 +460,7 @@ half_closed_remote(cast,
   #stream_state{
      socket=Socket
     }=Stream) ->
-    case sock:send(Socket, h2_frame:to_binary(F)) of
+    case sock:send(Socket, chatterbox_h2_frame:to_binary(F)) of
         ok ->
             case ?IS_FLAG(Flags, ?FLAG_END_STREAM) of
                 true ->
@@ -482,7 +482,7 @@ half_closed_remote(cast,
   #stream_state{
      socket=Socket
     }=Stream) ->
-    case sock:send(Socket, h2_frame:to_binary(F)) of
+    case sock:send(Socket, chatterbox_h2_frame:to_binary(F)) of
         ok ->
             case ?IS_FLAG(Flags, ?FLAG_END_STREAM) of
                 true ->
@@ -530,7 +530,7 @@ half_closed_local(cast,
     case ?IS_FLAG(Flags, ?FLAG_END_STREAM) of
         true ->
             Data =
-                [h2_frame_data:data(Payload)
+                [chatterbox_h2_frame_data:data(Payload)
                  || {#frame_header{type=?DATA}, Payload} <- queue:to_list(NewQ)],
             {next_state, closed,
              Stream#stream_state{
@@ -550,7 +550,7 @@ half_closed_local(cast, recv_es,
                      response_body = undefined,
                      incoming_frames = Q
                     } = Stream) ->
-    Data = [h2_frame_data:data(Payload) || {#frame_header{type=?DATA}, Payload} <- queue:to_list(Q)],
+    Data = [chatterbox_h2_frame_data:data(Payload) || {#frame_header{type=?DATA}, Payload} <- queue:to_list(Q)],
     {next_state, closed,
      Stream#stream_state{
        incoming_frames=queue:new(),
@@ -595,13 +595,13 @@ handle_event(_, {send_window_update, Size},
                socket=Socket,
                stream_id=StreamId
               }=Stream) ->
-    h2_frame_window_update:send(Socket, Size, StreamId),
+    chatterbox_h2_frame_window_update:send(Socket, Size, StreamId),
     {keep_state, Stream#stream_state{}};
 handle_event(_, {send_connection_window_update, Size},
              #stream_state{
                   connection=ConnPid
                  }=State) ->
-    h2_connection:send_window_update(ConnPid, Size),
+    chatterbox_h2_connection:send_window_update(ConnPid, Size),
     {keep_state, State};
 handle_event({call,  From}, {rst_stream, ErrorCode}, State=#stream_state{}) ->
     {keep_state, State, [{reply, From, {ok, rst_stream_(ErrorCode, State)}}]};
@@ -644,8 +644,8 @@ rst_stream_(ErrorCode,
               }=Stream
           )
             ->
-    RstStream = h2_frame_rst_stream:new(ErrorCode),
-    RstStreamBin = h2_frame:to_binary(
+    RstStream = chatterbox_h2_frame_rst_stream:new(ErrorCode),
+    RstStreamBin = chatterbox_h2_frame:to_binary(
                   {#frame_header{
                       stream_id=StreamId
                      },

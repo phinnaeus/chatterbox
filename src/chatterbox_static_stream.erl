@@ -2,7 +2,7 @@
 
 -include("http2.hrl").
 
--behaviour(h2_stream).
+-behaviour(chatterbox_h2_stream).
 
 -export([
          init/3,
@@ -90,7 +90,7 @@ on_request_end_stream(State=#cb_static{connection_pid=ConnPid,
                                    {<<"content-type">>, MimeType}
                                   ],
 
-                case {MimeType, h2_connection:is_push(ConnPid)} of
+                case {MimeType, chatterbox_h2_connection:is_push(ConnPid)} of
                     {<<"text/html">>, true} ->
                         %% Search Data for resources to push
                         {ok, RE} = re:compile("<link rel=\"stylesheet\" href=\"([^\"]*)|<script src=\"([^\"]*)|src: '([^']*)"),
@@ -102,10 +102,10 @@ on_request_end_stream(State=#cb_static{connection_pid=ConnPid,
 
                         lists:foldl(
                           fun(R, Acc) ->
-                                  NewStreamId = h2_connection:new_stream(ConnPid),
+                                  NewStreamId = chatterbox_h2_connection:new_stream(ConnPid),
                                   PHeaders = generate_push_promise_headers(Headers, <<$/,R/binary>>
                                                                           ),
-                                  h2_connection:send_promise(ConnPid, StreamId, NewStreamId, PHeaders),
+                                  chatterbox_h2_connection:send_promise(ConnPid, StreamId, NewStreamId, PHeaders),
                                   [{NewStreamId, PHeaders}|Acc]
                           end,
                           [],
@@ -138,11 +138,11 @@ on_request_end_stream(State=#cb_static{connection_pid=ConnPid,
 
     case {Method, HeadersToSend, BodyToSend} of
         {<<"HEAD">>, _, _} ->
-                h2_connection:send_headers(ConnPid, StreamId, HeadersToSend, [{send_end_stream, true}]);
+                chatterbox_h2_connection:send_headers(ConnPid, StreamId, HeadersToSend, [{send_end_stream, true}]);
         %%{<<"GET">>, _, _} ->
         _ ->
-            h2_connection:send_headers(ConnPid, StreamId, HeadersToSend),
-            h2_connection:send_body(ConnPid, StreamId, BodyToSend)
+            chatterbox_h2_connection:send_headers(ConnPid, StreamId, HeadersToSend),
+            chatterbox_h2_connection:send_body(ConnPid, StreamId, BodyToSend)
     end,
 
     {ok, State}.

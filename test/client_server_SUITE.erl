@@ -56,7 +56,7 @@ end_per_suite(_Config) ->
 
 complex_request(_Config) ->
     application:set_env(chatterbox, client_initial_window_size, 99999999),
-    {ok, Client} = h2_client:start_link(),
+    {ok, Client} = chatterbox_h2_client:start_link(),
     RequestHeaders =
         [
          {<<":method">>, <<"GET">>},
@@ -67,7 +67,7 @@ complex_request(_Config) ->
          {<<"accept-encoding">>, <<"gzip, deflate">>},
          {<<"user-agent">>, <<"chattercli/0.0.1 :D">>}
         ],
-    {ok, {ResponseHeaders, ResponseBody}} = h2_client:sync_request(Client, RequestHeaders, <<>>),
+    {ok, {ResponseHeaders, ResponseBody}} = chatterbox_h2_client:sync_request(Client, RequestHeaders, <<>>),
 
     ct:pal("Response Headers: ~p", [ResponseHeaders]),
     ct:pal("Response Body: ~p", [ResponseBody]),
@@ -75,7 +75,7 @@ complex_request(_Config) ->
     ok.
 
 upgrade_tcp_connection(_Config) ->
-    {ok, Client} = h2_client:start_ssl_upgrade_link("localhost", 8081, <<>>, []),
+    {ok, Client} = chatterbox_h2_client:start_ssl_upgrade_link("localhost", 8081, <<>>, []),
 
     RequestHeaders =
         [
@@ -87,14 +87,14 @@ upgrade_tcp_connection(_Config) ->
          {<<"accept-encoding">>, <<"gzip, deflate">>},
          {<<"user-agent">>, <<"chattercli/0.0.1 :D">>}
         ],
-    {ok, {ResponseHeaders, ResponseBody}} = h2_client:sync_request(Client, RequestHeaders, <<>>),
+    {ok, {ResponseHeaders, ResponseBody}} = chatterbox_h2_client:sync_request(Client, RequestHeaders, <<>>),
     ct:pal("Response Headers: ~p", [ResponseHeaders]),
     ct:pal("Response Body: ~p", [ResponseBody]),
     ok.
 
 
 basic_push(_Config) ->
-    {ok, Client} = h2_client:start_link(),
+    {ok, Client} = chatterbox_h2_client:start_link(),
     RequestHeaders =
         [
          {<<":method">>, <<"GET">>},
@@ -105,7 +105,7 @@ basic_push(_Config) ->
          {<<"accept-encoding">>, <<"gzip, deflate">>},
          {<<"user-agent">>, <<"chattercli/0.0.1 :D">>}
         ],
-    {ok, {ResponseHeaders, ResponseBody}} = h2_client:sync_request(Client, RequestHeaders, <<>>),
+    {ok, {ResponseHeaders, ResponseBody}} = chatterbox_h2_client:sync_request(Client, RequestHeaders, <<>>),
 
     ct:pal("Response Headers: ~p", [ResponseHeaders]),
     ct:pal("Response Body: ~p", [ResponseBody]),
@@ -114,18 +114,18 @@ basic_push(_Config) ->
     %% We'll know we're done when we're notified of all the streams ending.
     wait_for_n_notifications(12),
 
-    Streams = h2_connection:get_streams(Client),
+    Streams = chatterbox_h2_connection:get_streams(Client),
     ct:pal("Streams ~p", [Streams]),
-    ?assertEqual(0, (h2_stream_set:my_active_count(Streams))),
-    ?assertEqual(0, (h2_stream_set:their_active_count(Streams))),
+    ?assertEqual(0, (chatterbox_h2_stream_set:my_active_count(Streams))),
+    ?assertEqual(0, (chatterbox_h2_stream_set:their_active_count(Streams))),
 
-    MyActiveStreams = h2_stream_set:my_active_streams(Streams),
+    MyActiveStreams = chatterbox_h2_stream_set:my_active_streams(Streams),
     ?assertEqual(0, (length(MyActiveStreams))), %% This closed stream should be GC'ed
 
-    TheirActiveStreams = h2_stream_set:their_active_streams(Streams),
+    TheirActiveStreams = chatterbox_h2_stream_set:their_active_streams(Streams),
     ?assertEqual(12, (length(TheirActiveStreams))),
 
-    [?assertEqual(closed, (h2_stream_set:type(S))) || S <- TheirActiveStreams],
+    [?assertEqual(closed, (chatterbox_h2_stream_set:type(S))) || S <- TheirActiveStreams],
     ok.
 
 wait_for_n_notifications(0) ->
@@ -142,7 +142,7 @@ wait_for_n_notifications(N) ->
     end.
 
 get_peer_in_handler(_Config) ->
-    {ok, Client} = h2_client:start_link(),
+    {ok, Client} = chatterbox_h2_client:start_link(),
     RequestHeaders =
         [
          {<<":method">>, <<"GET">>},
@@ -155,13 +155,13 @@ get_peer_in_handler(_Config) ->
         ],
 
 
-    {ok, {ResponseHeaders, ResponseBody}} = h2_client:sync_request(Client, RequestHeaders, <<>>),
+    {ok, {ResponseHeaders, ResponseBody}} = chatterbox_h2_client:sync_request(Client, RequestHeaders, <<>>),
     ct:pal("Response Headers: ~p", [ResponseHeaders]),
     ct:pal("Response Body: ~p", [ResponseBody]),
     ok.
 
 send_body_opts(_Config) ->
-    {ok, Client} = h2_client:start_link(),
+    {ok, Client} = chatterbox_h2_client:start_link(),
     RequestHeaders =
         [
          {<<":method">>, <<"GET">>},
@@ -175,7 +175,7 @@ send_body_opts(_Config) ->
 
     ExpectedResponseBody = <<"BodyPart1\nBodyPart2">>,
 
-    {ok, {ResponseHeaders, ResponseBody}} = h2_client:sync_request(Client, RequestHeaders, <<>>),
+    {ok, {ResponseHeaders, ResponseBody}} = chatterbox_h2_client:sync_request(Client, RequestHeaders, <<>>),
     ct:pal("Response Headers: ~p", [ResponseHeaders]),
     ct:pal("Response Body: ~p", [ResponseBody]),
     ?assertEqual(ExpectedResponseBody, (iolist_to_binary(ResponseBody))),
@@ -202,13 +202,13 @@ echo_body(_Config) ->
                       flags=?FLAG_END_HEADERS,
                       stream_id=3
                      },
-                   h2_frame_headers:new(HeadersBin)
+                   chatterbox_h2_frame_headers:new(HeadersBin)
                   },
 
     http2c:send_unaltered_frames(Client, [HeaderFrame]),
 
     Body = crypto:strong_rand_bytes(128),
-    BodyFrames = h2_frame_data:to_frames(3, Body, #settings{max_frame_size=64}),
+    BodyFrames = chatterbox_h2_frame_data:to_frames(3, Body, #settings{max_frame_size=64}),
     http2c:send_unaltered_frames(Client, BodyFrames),
 
     timer:sleep(300),
@@ -216,7 +216,7 @@ echo_body(_Config) ->
     DataFrames = lists:filter(fun({#frame_header{type=?DATA}, _}) -> true;
                                  (_) -> false end, Frames),
     ResponseData = lists:map(fun({_, DataP}) ->
-                                     h2_frame_data:data(DataP)
+                                     chatterbox_h2_frame_data:data(DataP)
                              end, DataFrames),
     io:format("Body: ~p, response: ~p~n", [Body, ResponseData]),
     ?assertEqual(Body, (iolist_to_binary(ResponseData))),

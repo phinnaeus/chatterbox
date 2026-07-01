@@ -59,8 +59,8 @@ handle(ConnPid, StreamId, Headers, _ReqBody) ->
             ResponseHeaders = [
                                {<<":status">>,<<"403">>}
                               ],
-            h2_connection:send_headers(ConnPid, StreamId, ResponseHeaders),
-            h2_connection:send_body(ConnPid, StreamId, <<"No soup for you!">>),
+            chatterbox_h2_connection:send_headers(ConnPid, StreamId, ResponseHeaders),
+            chatterbox_h2_connection:send_body(ConnPid, StreamId, <<"No soup for you!">>),
             ok;
         {true, false} ->
             Ext = filename:extension(File),
@@ -80,10 +80,10 @@ handle(ConnPid, StreamId, Headers, _ReqBody) ->
                 {<<"content-type">>, MimeType}
             ],
 
-            h2_connection:send_headers(ConnPid, StreamId, ResponseHeaders),
+            chatterbox_h2_connection:send_headers(ConnPid, StreamId, ResponseHeaders),
 
 
-            case {MimeType, h2_connection:is_push(ConnPid)} of
+            case {MimeType, chatterbox_h2_connection:is_push(ConnPid)} of
                 {<<"text/html">>, true} ->
                     %% Search Data for resources to push
                     {ok, RE} = re:compile("<link rel=\"stylesheet\" href=\"([^\"]*)|<script src=\"([^\"]*)|src: '([^']*)"),
@@ -95,10 +95,10 @@ handle(ConnPid, StreamId, Headers, _ReqBody) ->
 
                     NewStreams =
                         lists:foldl(fun(R, Acc) ->
-                                            NewStreamId = h2_connection:new_stream(ConnPid),
+                                            NewStreamId = chatterbox_h2_connection:new_stream(ConnPid),
                                             PHeaders = generate_push_promise_headers(Headers, <<$/,R/binary>>
                                                                                                              ),
-                                            h2_connection:send_promise(ConnPid, StreamId, NewStreamId, PHeaders),
+                                            chatterbox_h2_connection:send_promise(ConnPid, StreamId, NewStreamId, PHeaders),
                                             [{NewStreamId, PHeaders}|Acc]
                                     end,
                                     [],
@@ -111,14 +111,14 @@ handle(ConnPid, StreamId, Headers, _ReqBody) ->
                 _ ->
                     ok
             end,
-            h2_connection:send_body(ConnPid, StreamId, Data),
+            chatterbox_h2_connection:send_body(ConnPid, StreamId, Data),
             ok;
         {false, false} ->
             ResponseHeaders = [
                                {<<":status">>,<<"404">>}
                               ],
-            h2_connection:send_headers(ConnPid, StreamId, ResponseHeaders),
-            h2_connection:send_body(ConnPid, StreamId, <<"No soup for you!">>),
+            chatterbox_h2_connection:send_headers(ConnPid, StreamId, ResponseHeaders),
+            chatterbox_h2_connection:send_body(ConnPid, StreamId, <<"No soup for you!">>),
             ok
     end,
     ok.

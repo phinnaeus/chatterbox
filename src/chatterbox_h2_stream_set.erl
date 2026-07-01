@@ -1,4 +1,4 @@
--module(h2_stream_set).
+-module(chatterbox_h2_stream_set).
 -include("http2.hrl").
 
 %% This module exists to manage a set of all streams for a given
@@ -80,7 +80,7 @@
      queued_data           :: undefined | done | binary(),
      % Has the body been completely received.
      body_complete = false :: boolean(),
-     trailers = undefined  :: [h2_frame:frame()] | undefined
+     trailers = undefined  :: [chatterbox_h2_frame:frame()] | undefined
     }).
 -type active_stream() :: #active_stream{}.
 
@@ -229,7 +229,7 @@ new_stream(
         true ->
             {error, ?REFUSED_STREAM, #closed_stream{id=StreamId}};
         false ->
-            {ok, Pid} = h2_stream:start_link(
+            {ok, Pid} = chatterbox_h2_stream:start_link(
                        StreamId,
                        self(),
                        CBMod,
@@ -254,7 +254,7 @@ new_stream(
 
                     %% If this did happen, we need to kill this
                     %% process, or it will just hang out there.
-                    h2_stream:stop(Pid),
+                    chatterbox_h2_stream:stop(Pid),
                     {error, ?REFUSED_STREAM, #closed_stream{id=StreamId}};
                 NewStreamSet ->
                     NewStreamSet
@@ -672,7 +672,7 @@ s_send_what_we_can(SWS, _, #active_stream{queued_data=Data,
                                           pid=Pid,
                                           trailers=Trailers}=S)
   when is_atom(Data) ->
-    [h2_stream:send_data(Pid, Frame) || Frame <- Trailers],
+    [chatterbox_h2_stream:send_data(Pid, Frame) || Frame <- Trailers],
     {SWS, S};
 s_send_what_we_can(SWS, MFS, #active_stream{}=Stream) ->
     %% We're coming in here with three numbers we need to look at:
@@ -727,7 +727,7 @@ s_send_what_we_can(SWS, MFS, #active_stream{}=Stream) ->
                      type=?DATA,
                      length=QueueSize
                     },
-                  h2_frame_data:new(Stream#active_stream.queued_data)},  %% Full Body
+                  chatterbox_h2_frame_data:new(Stream#active_stream.queued_data)},  %% Full Body
                  QueueSize,
                  Stream#active_stream{
                    queued_data=done,
@@ -739,14 +739,14 @@ s_send_what_we_can(SWS, MFS, #active_stream{}=Stream) ->
                      type=?DATA,
                      length=MaxToSend
                     },
-                  h2_frame_data:new(BinToSend)},
+                  chatterbox_h2_frame_data:new(BinToSend)},
                  MaxToSend,
                  Stream#active_stream{
                    queued_data=Rest,
                    send_window_size=SSWS-MaxToSend}}
         end,
 
-    _Sent = h2_stream:send_data(Stream#active_stream.pid, Frame),
+    _Sent = chatterbox_h2_stream:send_data(Stream#active_stream.pid, Frame),
 
     case NewS of
         #active_stream{trailers=undefined} ->
@@ -754,7 +754,7 @@ s_send_what_we_can(SWS, MFS, #active_stream{}=Stream) ->
         #active_stream{pid=Pid,
                        queued_data=done,
                        trailers=Trailers} ->
-            [h2_stream:send_data(Pid, Trailer) || Trailer <- Trailers];
+            [chatterbox_h2_stream:send_data(Pid, Trailer) || Trailer <- Trailers];
         _ ->
             ok
     end,
